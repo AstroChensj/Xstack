@@ -1,6 +1,12 @@
 # Version History
 
-## v1.1.5 (latest)
+## v1.1.6 (latest)
+
+- Fixed a bootstrap error that predates and is independent of PR #8. Standard stacks reused the entire input background sample for every draw. Background counts, uncertainties, response normalization, exposure and per-source FITS rows now follow the drawn sample. Same-target stacks also resample their metadata and scaling headers. Recompute affected bootstrap products before using them for uncertainty estimates.
+- Added Johannes Buchner's streaming runner and FITS checkpoints in [PR #8](https://github.com/AstroChensj/Xstack/pull/8).
+- Aligned streaming background grouping with the standard runner and added checks for incomplete or oversized bootstrap streams. Restart older bootstrap checkpoints that lack the expected source count.
+
+## v1.1.5
 
 - README typo correction.
 - Fixed NuSTAR response handling when the OGIP `TLMIN` channel keyword is stored as a string rather than an integer (thanks Jia-Lai Kang for pointing this out).

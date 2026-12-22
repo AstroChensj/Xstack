@@ -4,8 +4,8 @@ Configuration files for Xstack.
 """
 import os
 
-VERSION = "1.1.5"
-LASTUPDATE = "2026/10/06"
+VERSION = "1.1.6"
+LASTUPDATE = "2026/12/22"
 WEB = "https://github.com/AstroChensj/Xstack"
 
 
