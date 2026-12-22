@@ -497,15 +497,16 @@ class XstackRunner:
         numpy arrays. Call after all sources of the realization are
         accumulated.
         """
-        self.bkgscal_lst_rlz[k] = np.array(self.bkgscal_lst_rlz[k])
-        self.bkgpi_sft_lst_rlz[k] = np.array(self.bkgpi_sft_lst_rlz[k])
-        self.rspwt_lst_rlz[k] = np.array(self.rspwt_lst_rlz[k])
-        self.expo_lst_rlz[k] = np.array(self.expo_lst_rlz[k])
-        self.rega_lst_rlz[k] = np.array(self.rega_lst_rlz[k])
-        self.arffene_lst_rlz[k] = np.array(self.arffene_lst_rlz[k])
-        self.fene_lst_rlz[k] = np.array(self.fene_lst_rlz[k])
-        self.pi_totcts_lst_rlz[k] = np.array(self.pi_totcts_lst_rlz[k])
-        self.bkgpi_totcts_lst_rlz[k] = np.array(self.bkgpi_totcts_lst_rlz[k])
+        # Match a file list with each source repeated according to its draw
+        # count. PI and full matrices already include these counts.
+        for rows in (
+            self.bkgscal_lst_rlz, self.bkgpi_sft_lst_rlz, self.rspwt_lst_rlz,
+            self.expo_lst_rlz, self.rega_lst_rlz, self.arffene_lst_rlz,
+            self.fene_lst_rlz, self.pi_totcts_lst_rlz, self.bkgpi_totcts_lst_rlz,
+        ):
+            rows[k] = np.asarray(rows[k])
+            if self.bootstrap:
+                rows[k] = np.repeat(rows[k], self.bwt_lst_rlz[k], axis=0)
 
 
     def _finalize_standard_mode(self):
@@ -530,7 +531,8 @@ class XstackRunner:
             self.pi_stk_rlz[k],self.pierr_stk_rlz[k] = calc_pi_error(pi_stk=self.pi_stk_rlz[k]) # update pi_stk to integer, and calculate pierr_stk
             ##--- for bkg pi
             self.bkgpi_stk_rlz[k],self.bkgpierr_stk_rlz[k] = calc_bkgpi_error(
-                bkgpi_lst=self.bkgpi_sft_lst_rlz[k],bkgscal_lst=self.bkgscal_lst_rlz[k],Nbkggrp=self.Nbkggrp,
+                bkgpi_lst=self.bkgpi_sft_lst_rlz[k], bkgscal_lst=self.bkgscal_lst_rlz[k],
+                Nbkggrp=self.Nbkggrp if self.Nbkggrp <= len(self.bkgscal_lst_rlz[k]) else 1,
             )
         self.main_logger.info(f"Total time used for PI error calculation: {time.time()-t0} s.")
 
@@ -1011,15 +1013,7 @@ class XstackRunner:
                 self.bkgpi_totcts_lst_rlz[k].append(np.sum(bkgpi_obs))
                 self.bkgpi_sft_lst_rlz[k].append(bkgpi_obs)
 
-            self.bkgscal_lst_rlz[k] = np.array(self.bkgscal_lst_rlz[k])
-            self.bkgpi_sft_lst_rlz[k] = np.array(self.bkgpi_sft_lst_rlz[k])
-            self.rspwt_lst_rlz[k] = np.array(self.rspwt_lst_rlz[k])
-            self.expo_lst_rlz[k] = np.array(self.expo_lst_rlz[k])
-            self.rega_lst_rlz[k] = np.array(self.rega_lst_rlz[k])
-            self.arffene_lst_rlz[k] = np.array(self.arffene_lst_rlz[k])
-            self.fene_lst_rlz[k] = np.array(self.fene_lst_rlz[k])
-            self.pi_totcts_lst_rlz[k] = np.array(self.pi_totcts_lst_rlz[k])
-            self.bkgpi_totcts_lst_rlz[k] = np.array(self.bkgpi_totcts_lst_rlz[k])
+            self._stack_realization_lists_to_arrays(k)
             self.main_logger.info(f"Total time used for stacking (realization {k:0{len(str(self.num_bootstrap))}d}): {time.time()-t0} s")
         self.main_logger.info("----")
         self.main_logger.info(f"Total time used for all stacking: {time.time()-t0_all} s")
@@ -1044,12 +1038,6 @@ class XstackRunner:
             self.specresp_stk_rlz[k],self.prob_stk_rlz[k] = extract_arf_rmf_from_rspmat(self.rspmat_stk_rlz[k])
         self.main_logger.info(f"Total time used for ARF & RMF extraction: {time.time()-t0} s.")
 
-        src_areascal_mean = float(np.mean(src_areascal_lst))
-        src_backscal_mean = float(np.mean(src_backscal_lst))
-        src_corrscal_mean = float(np.mean(src_corrscal_lst))
-        bkg_areascal_mean = float(np.mean(bkg_areascal_lst))
-        bkg_backscal_mean = float(np.mean(bkg_backscal_lst))
-        bkg_corrscal_mean = float(np.mean(bkg_corrscal_lst))
         self._warn_scaled_variance("SRC AREASCAL",src_areascal_lst)
         self._warn_scaled_variance("SRC BACKSCAL",src_backscal_lst)
         self._warn_scaled_variance("SRC CORRSCAL",src_corrscal_lst)
@@ -1060,6 +1048,12 @@ class XstackRunner:
         self.main_logger.info("")
         self.main_logger.info("****************** Saving files ... *******************")
         for k in range(self.num_bootstrap):
+            src_areascal_mean = float(np.mean(np.repeat(src_areascal_lst, self.bwt_lst_rlz[k])))
+            src_backscal_mean = float(np.mean(np.repeat(src_backscal_lst, self.bwt_lst_rlz[k])))
+            src_corrscal_mean = float(np.mean(np.repeat(src_corrscal_lst, self.bwt_lst_rlz[k])))
+            bkg_areascal_mean = float(np.mean(np.repeat(bkg_areascal_lst, self.bwt_lst_rlz[k])))
+            bkg_backscal_mean = float(np.mean(np.repeat(bkg_backscal_lst, self.bwt_lst_rlz[k])))
+            bkg_corrscal_mean = float(np.mean(np.repeat(bkg_corrscal_lst, self.bwt_lst_rlz[k])))
             write_pi(
                 chan=self.CHANNEL,pi=self.pi_stk_rlz[k],pierr=self.pierr_stk_rlz[k],pi_fname=self.o_pi_fname_rlz[k],
                 expo=self.expo_stk_rlz[k],rega=self.rega_stk_rlz[k],bkgpi_fname=self.o_bkgpi_fname_rlz[k],rmf_fname=self.o_rmf_fname_rlz[k],arf_fname=self.o_arf_fname_rlz[k],spec_type="STACKED",z=None,

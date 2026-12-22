@@ -362,3 +362,53 @@ def test_read_pi_roundtrip(sample):
     chan, counts, _ = read_pi(pi_fname)
     assert len(chan) == NCHAN
     assert np.issubdtype(counts.dtype, np.integer)
+
+def _standard(sample, prefix, indices, **kwargs):
+    files = [sample["src_files"][i] for i in indices]
+    return XstackRunner(
+        pifile_lst=[f[0] for f in files], bkgpifile_lst=[f[1] for f in files],
+        arffile_lst=[f[2] for f in files], rmffile_lst=[sample["rmf_fname"]] * len(files),
+        z_lst=sample["z_lst"][indices].tolist(), nh_lst=sample["nh_lst"][indices].tolist(),
+        srcid_lst=np.asarray(sample["srcids"])[indices].tolist(), prefix=str(prefix), run_cmd="test",
+        **_stack_args(**kwargs),
+    )
+
+
+def _compare_products(left, right, exact=True):
+    for product in ("pi", "bkgpi", "arf", "rmf", "fene"):
+        with fits.open(f"{left}{product}.fits") as a, fits.open(f"{right}{product}.fits") as b:
+            assert [h.name for h in a] == [h.name for h in b]
+            for x, y in zip(a[1:], b[1:]):
+                for key in ("EXPOSURE", "REGAREA", "BACKSCAL", "AREASCAL", "CORRSCAL"):
+                    assert x.header.get(key) == y.header.get(key)
+                assert x.columns.names == y.columns.names
+                for col in x.columns.names:
+                    u, v = x.data[col], y.data[col]
+                    pairs = zip(u, v) if u.dtype.kind == "O" else [(u, v)]
+                    assert len(u) == len(v)
+                    for p, q in pairs:
+                        if exact or np.asarray(p).dtype.kind != "f":
+                            np.testing.assert_array_equal(p, q, err_msg=col)
+                        else:
+                            np.testing.assert_allclose(p, q, rtol=1e-12, atol=0, err_msg=col)
+
+
+@pytest.mark.parametrize("method,norm,same", [
+    ("SHP", "LEGACY", False), ("SHP", "FLX", False), ("SHP", "LMN", False),
+    ("FLX", "LEGACY", False), ("LMN", "LEGACY", False), ("FLX", "LEGACY", True),
+])
+def test_bootstrap_matches_explicit_draw(sample, tmp_path, method, norm, same):
+    for i, (pi, _, _) in enumerate(sample["src_files"]):
+        with fits.open(pi, mode="update") as hdus:
+            hdus["SPECTRUM"].header["EXPOSURE"] = EXPO + i
+            hdus["SPECTRUM"].header["BACKSCAL"] = 0.001 * (1 + i)
+    opts = dict(rspwt_method=method, shp_normalization=norm, same_target=same)
+    runner = _standard(sample, tmp_path / "boot_", np.arange(NSRC),
+                       bootstrap=True, num_bootstrap=2, bootstrap_portion=0.8, **opts)
+    runner.run()
+    for k, counts in enumerate(runner.bwt_lst_rlz):
+        draw = np.repeat(np.arange(NSRC), counts)
+        prefix = tmp_path / f"explicit{k}_"
+        _standard(sample, prefix, draw, **opts).run()
+        _compare_products(tmp_path / f"boot_{k}_", prefix, exact=False)
+
