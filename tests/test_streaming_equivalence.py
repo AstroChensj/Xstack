@@ -137,7 +137,8 @@ def _assert_columns_equal(std, stream, label):
             )
 
 
-def test_streaming_matches_standard(sample, tmp_path):
+@pytest.mark.parametrize("groups", [3, 10])
+def test_streaming_matches_standard(sample, tmp_path, groups):
     src_files = sample["src_files"]
     pifile_lst = [f[0] for f in src_files]
     bkgpifile_lst = [f[1] for f in src_files]
@@ -149,13 +150,13 @@ def test_streaming_matches_standard(sample, tmp_path):
         pifile_lst=pifile_lst, arffile_lst=arffile_lst, rmffile_lst=rmffile_lst,
         z_lst=list(sample["z_lst"]), bkgpifile_lst=bkgpifile_lst,
         nh_lst=list(sample["nh_lst"]), srcid_lst=sample["srcids"],
-        prefix=std_prefix, run_cmd="test standard", **_stack_args(),
+        prefix=std_prefix, run_cmd="test standard", **_stack_args(Nbkggrp=groups),
     ).run()
 
     stream_prefix = str(tmp_path / "stream_" / "stacked_")
     runner = StreamingXstackRunner(
         sample_rmf=sample["rmf_fname"],
-        prefix=stream_prefix, run_cmd="test streaming", **_stream_stack_args(),
+        prefix=stream_prefix, run_cmd="test streaming", **_stream_stack_args(Nbkggrp=groups),
     )
     for i in range(NSRC):
         runner.add_source_files(
@@ -448,4 +449,3 @@ def test_stream_draw_resume_and_limits(sample, tmp_path, method, norm):
     runner.finalize()
     for k in range(2):
         _compare_products(tmp_path / f"ref_{k}_", tmp_path / f"stream_{k}_")
-
