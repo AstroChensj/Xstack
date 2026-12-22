@@ -438,45 +438,89 @@ class XstackRunner:
             t0 = time.time()
             self.main_logger.info("")
             self.main_logger.info(f"=== Realization {k:0{len(str(self.num_bootstrap))}d} ===")
-            for i,(pi_sft,bkgpi_sft,bkgscal,rspmat_sft,rspwt,norm_rspwt,arffene,fene,expo,rega,msg) in enumerate(tqdm(results,total=self.Nsrc,desc="stacking")):
-                # NOTE: bwt_src: how many times the i-th source appears in the k-th bootstrap realization (bootstrap weight)
-                bwt_src = self.bwt_lst_rlz[k][i]
-                ##--- stacking pi & rsp
-                self.pi_stk_rlz[k] += pi_sft * bwt_src
-                self.bkgpi_stk_rlz[k] += bkgpi_sft * bkgscal * bwt_src
-                self.rspmat_stk_rlz[k] += rspmat_sft * rspwt * bwt_src
-                if self.do_shp_physical_normalization:
-                    self.norm_rspmat_stk_rlz[k] += rspmat_sft * norm_rspwt * bwt_src
-                ##--- saving meta-data for later renormalization
-                self.bkgscal_lst_rlz[k].append(bkgscal)                         # (num_bootstrap, Nsrc)
-                self.rspwt_lst_rlz[k].append(rspwt)                             # (same)
-                self.expo_lst_rlz[k].append(expo)                               # (same)
-                self.rega_lst_rlz[k].append(rega)                               # (same)
-                self.arffene_lst_rlz[k].append(arffene)                         # (same)
-                self.fene_lst_rlz[k].append(fene)                               # (same)
-                self.pi_totcts_lst_rlz[k].append(np.sum(pi_sft))                # (same)
-                self.bkgpi_totcts_lst_rlz[k].append(np.sum(bkgpi_sft*bkgscal))  # (same)
-                self.bkgpi_sft_lst_rlz[k].append(bkgpi_sft)                     # (num_bootstrap, Nsrc, Nchan)
-                ##--- print warning if exists
-                if msg is not None:
-                    self.main_logger.warning(msg)
+            for i,result in enumerate(tqdm(results,total=self.Nsrc,desc="stacking")):
+                self._accumulate_result(k,i,result)
                 ##--- record ram usage
                 rss_stk = get_ram_gb()
                 peak_rss_stk = max(peak_rss_stk,rss_stk)
-            self.bkgscal_lst_rlz[k] = np.array(self.bkgscal_lst_rlz[k])
-            self.bkgpi_sft_lst_rlz[k] = np.array(self.bkgpi_sft_lst_rlz[k])
-            self.rspwt_lst_rlz[k] = np.array(self.rspwt_lst_rlz[k])
-            self.expo_lst_rlz[k] = np.array(self.expo_lst_rlz[k])
-            self.rega_lst_rlz[k] = np.array(self.rega_lst_rlz[k])
-            self.arffene_lst_rlz[k] = np.array(self.arffene_lst_rlz[k])
-            self.fene_lst_rlz[k] = np.array(self.fene_lst_rlz[k])
-            self.pi_totcts_lst_rlz[k] = np.array(self.pi_totcts_lst_rlz[k])
-            self.bkgpi_totcts_lst_rlz[k] = np.array(self.bkgpi_totcts_lst_rlz[k])
+            self._stack_realization_lists_to_arrays(k)
             self.main_logger.info(f"Peak RAM usage during stacking (realization {k:0{len(str(self.num_bootstrap))}d}): {peak_rss_stk:.1f} GB")
             self.main_logger.info(f"Total time used for stacking (realization {k:0{len(str(self.num_bootstrap))}d}): {time.time()-t0} s")
         self.main_logger.info("----")
         self.main_logger.info(f"Total time used for all stacking: {time.time()-t0_all} s")
 
+        return self._finalize_standard_mode()
+
+
+    def _accumulate_result(self,k,i,result):
+        """
+        Accumulate a single shifted source into the stacking accumulators of
+        realization ``k``. This is an internal function shared by
+        ``run_standard_mode()`` and ``StreamingXstackRunner``.
+
+        Parameters
+        ----------
+        k : int
+            Realization (bootstrap) index.
+        i : int
+            Source index.
+        result : tuple
+            Return value of ``_shift_all_to_restframe()``.
+        """
+        pi_sft,bkgpi_sft,bkgscal,rspmat_sft,rspwt,norm_rspwt,arffene,fene,expo,rega,msg = result
+        # NOTE: bwt_src: how many times the i-th source appears in the k-th bootstrap realization (bootstrap weight)
+        bwt_src = self.bwt_lst_rlz[k][i]
+        ##--- stacking pi & rsp
+        self.pi_stk_rlz[k] += pi_sft * bwt_src
+        self.bkgpi_stk_rlz[k] += bkgpi_sft * bkgscal * bwt_src
+        self.rspmat_stk_rlz[k] += rspmat_sft * rspwt * bwt_src
+        if self.do_shp_physical_normalization:
+            self.norm_rspmat_stk_rlz[k] += rspmat_sft * norm_rspwt * bwt_src
+        ##--- saving meta-data for later renormalization
+        self.bkgscal_lst_rlz[k].append(bkgscal)                         # (num_bootstrap, Nsrc)
+        self.rspwt_lst_rlz[k].append(rspwt)                             # (same)
+        self.expo_lst_rlz[k].append(expo)                               # (same)
+        self.rega_lst_rlz[k].append(rega)                               # (same)
+        self.arffene_lst_rlz[k].append(arffene)                         # (same)
+        self.fene_lst_rlz[k].append(fene)                               # (same)
+        self.pi_totcts_lst_rlz[k].append(np.sum(pi_sft))                # (same)
+        self.bkgpi_totcts_lst_rlz[k].append(np.sum(bkgpi_sft*bkgscal))  # (same)
+        self.bkgpi_sft_lst_rlz[k].append(bkgpi_sft)                     # (num_bootstrap, Nsrc, Nchan)
+        ##--- print warning if exists
+        if msg is not None:
+            self.main_logger.warning(msg)
+
+
+    def _stack_realization_lists_to_arrays(self,k):
+        """
+        Convert the per-source meta-data lists of realization ``k`` to
+        numpy arrays. Call after all sources of the realization are
+        accumulated.
+        """
+        self.bkgscal_lst_rlz[k] = np.array(self.bkgscal_lst_rlz[k])
+        self.bkgpi_sft_lst_rlz[k] = np.array(self.bkgpi_sft_lst_rlz[k])
+        self.rspwt_lst_rlz[k] = np.array(self.rspwt_lst_rlz[k])
+        self.expo_lst_rlz[k] = np.array(self.expo_lst_rlz[k])
+        self.rega_lst_rlz[k] = np.array(self.rega_lst_rlz[k])
+        self.arffene_lst_rlz[k] = np.array(self.arffene_lst_rlz[k])
+        self.fene_lst_rlz[k] = np.array(self.fene_lst_rlz[k])
+        self.pi_totcts_lst_rlz[k] = np.array(self.pi_totcts_lst_rlz[k])
+        self.bkgpi_totcts_lst_rlz[k] = np.array(self.bkgpi_totcts_lst_rlz[k])
+
+
+    def _finalize_standard_mode(self):
+        """
+        Post-stacking phase shared by ``run_standard_mode()`` and
+        ``StreamingXstackRunner``: PI error calculation, response
+        renormalization, ARF & RMF extraction, file writing, and summary
+        logging. Assumes the accumulators are fully populated.
+
+        Returns
+        -------
+        tuple
+            ``(pi_stk_rlz, pierr_stk_rlz, bkgpi_stk_rlz, bkgpierr_stk_rlz,
+            specresp_stk_rlz, prob_stk_rlz)``
+        """
         #--- PI error calculation
         self.main_logger.info("")
         self.main_logger.info("************** PI error calculation ... ***************")
@@ -1091,3 +1135,568 @@ class XstackRunner:
             self.main_logger.warning(
                 f"{name}: large scaled variance detected (var(x/mean)={scaled_var:.6g} > {threshold:.3g})."
             )
+
+
+#============================================================================
+### streaming mode: stack sources incrementally, one (tile of) source(s) ###
+### at a time, without keeping all shifted inputs in memory              ###
+#============================================================================
+def _sha256_of_file(fname):
+    """Hex digest of a file's content (for identifying the common RMF)."""
+    import hashlib
+    h = hashlib.sha256()
+    with open(fname, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+class StreamingXstackRunner(XstackRunner):
+    """
+    Streaming variant of ``XstackRunner`` for the STANDARD mode.
+
+    Instead of passing all input files upfront (which requires all
+    rest-frame-shifted spectra and responses to be held in memory at
+    once), sources are fed to the stacker incrementally via
+    ``add_source_files()``. Each source is shifted to the rest frame and
+    immediately accumulated into the stacked PI, background PI and full
+    response arrays; only the accumulators (and small per-source
+    meta-data) are kept in memory. After the last source,
+    ``finalize()`` performs the error calculation, response
+    renormalization, ARF/RMF extraction and file writing.
+
+    This is designed for streaming pipelines that extract and stack
+    survey spectra sky-tile by sky-tile (e.g., via the external eROSITA
+    driver package ``erosita-stream``), where at no point
+    should all inputs be on disk or in memory simultaneously.
+
+    Parameters
+    ----------
+    sample_rmf : str
+        Path of the common RMF shared by all sources (e.g., the single
+        eROSITA RMF). It defines the energy grids of the stack, and is
+        also the default ``rmffile`` used by ``add_source_files()``.
+    sample_arf : str, optional
+        Sample ARF (currently only used for provenance/logging).
+    total_sources : int, optional
+        Total number of sources that will be added. Required for
+        ``bootstrap=True`` (the bootstrap weight realizations are drawn
+        upfront, exactly as in ``XstackRunner``). Ignored otherwise.
+    rspwt_method, shp_normalization, rspproj_gamma, int_rng, nh_file,
+    Nbkggrp, ene_trc, extended, bootstrap, num_bootstrap,
+    bootstrap_portion, prefix, do_cache, run_cmd
+        Same meaning as in ``XstackRunner`` (standard mode).
+    state_file : str, optional
+        Path of a FITS file holding the disk-stored streaming state. When
+        set, ``checkpoint()`` atomically writes the full stacking state
+        (accumulators, per-source meta-data, input bookkeeping) there;
+        call it regularly (e.g., after every sky tile) so that an
+        interrupted run can resume. Defaults to ``None`` (no checkpointing).
+    resume : bool, optional
+        If True and ``state_file`` exists, restore the stacking state and
+        continue accumulating where the previous run stopped (sources are
+        deduplicated via ``has_source()``). The stored energy grids and
+        stacking configuration must match, otherwise ``RuntimeError`` is
+        raised. Defaults to ``False``.
+
+    Examples
+    --------
+    .. code-block:: python
+
+        runner = StreamingXstackRunner(
+            sample_rmf="erosita_merged_rmf.fits",
+            prefix="./results/stacked_",
+            ene_trc=0.2,
+        )
+        for pifile,arffile,z,nh in stream_of_sources:
+            runner.add_source_files(
+                pifile=pifile,arffile=arffile,z=z,nh=nh,
+            )
+        runner.finalize()
+    """
+    def __init__(
+            self,sample_rmf,sample_arf=None,total_sources=None,
+            rspwt_method="SHP",shp_normalization="LEGACY",
+            rspproj_gamma=2.0,int_rng=(1.0,2.3),
+            nh_file=None,Nbkggrp=10,ene_trc=None,extended=False,
+            bootstrap=False,num_bootstrap=10,bootstrap_portion=1.0,
+            prefix="./results/stacked_",
+            run_cmd=None,
+            do_cache=False,
+            state_file=None,resume=False,
+        ):
+        #--- create output directory and define logger
+        self.outdir = os.path.dirname(prefix)
+        if self.outdir != "":
+            os.makedirs(self.outdir,exist_ok=True)
+        self.logger_fname = f"{prefix}runXstack.log"
+        self.main_logger = get_logger(self.logger_fname)
+
+        #--- basic setup
+        self.sample_rmf = sample_rmf
+        self.sample_arf = sample_arf if sample_arf is not None else sample_rmf
+        self.rspwt_method = str(rspwt_method).upper()
+        self.shp_normalization = str(shp_normalization).upper()
+        self.rspproj_gamma = rspproj_gamma
+        self.int_rng = int_rng
+        self.nh_file = nh_file
+        self.Nbkggrp = max(int(Nbkggrp),1)
+        self.ene_trc = ene_trc
+        self.extended = extended
+        self.run_cmd = run_cmd
+        self.do_cache = do_cache
+        self.same_target = False
+        self.state_file = state_file
+        self.resume = resume
+        self._pifile_set = set()
+
+        self.use_shp_normalization = self.rspwt_method == "SHP"
+        if self.use_shp_normalization and self.shp_normalization not in ("LEGACY","FLX","LMN"):
+            raise ValueError(
+                "shp_normalization must be `LEGACY`, `FLX`, or `LMN`."
+            )
+        self.do_shp_physical_normalization = (
+            self.use_shp_normalization
+            and self.shp_normalization in ("FLX","LMN")
+        )
+
+        #--- read ARF energy edges and RMF energy edges from the common RMF
+        self.main_logger.info("Please ensure all spectra share the same energy grids!")
+        with fits.open(self.sample_rmf) as hdu:
+            mat = hdu["MATRIX"].data
+            ebo = hdu["EBOUNDS"].data
+        self.ENE_LO = ebo["E_MIN"]
+        self.ENE_HI = ebo["E_MAX"]
+        self.ENE_CE = (self.ENE_LO + self.ENE_HI) / 2
+        self.ENE_WD = self.ENE_HI - self.ENE_LO
+        self.IENE_LO = mat["ENERG_LO"]
+        self.IENE_HI = mat["ENERG_HI"]
+        self.IENE_CE = (self.IENE_LO + self.IENE_HI) / 2
+        self.IENE_WD = self.IENE_HI - self.IENE_LO
+        self.F_CHAN_0 = get_tlmin_from_header(rmf_fname=self.sample_rmf)
+        self.PROB = get_prob(mat=mat,ebo=ebo,f_chan_0=self.F_CHAN_0)
+        self.int_flg = (self.ENE_CE>self.int_rng[0]) & (self.ENE_CE<self.int_rng[-1])
+
+        #--- per-source input lists, filled incrementally by add_source_files()
+        self.pifile_lst = []
+        self.arffile_lst = []
+        self.rmffile_lst = []
+        self.z_lst = []
+        self.bkgpifile_lst = []
+        self.nh_lst = []
+        self.srcid_lst = []
+        #--- channel grid of the stacked spectrum, set by the first added PI
+        self.CHANNEL = None
+
+        #--- bootstrap setting
+        self.bootstrap = bootstrap
+        self.num_bootstrap = num_bootstrap
+        self.bootstrap_portion = bootstrap_portion
+        if self.bootstrap:
+            if total_sources is None:
+                raise ValueError(
+                    "StreamingXstackRunner requires `total_sources` when `bootstrap=True` "
+                    "(the bootstrap weight realizations must be drawn before streaming)."
+                )
+            rng = np.random.default_rng(seed=self.num_bootstrap)
+            self.bwt_lst_rlz = [
+                calc_bootstrap_weights(Nsrc=total_sources,bootstrap_portion=self.bootstrap_portion,rng=rng)
+                for _ in range(self.num_bootstrap)
+            ]   # realizations of bootstrap weight list, (num_bootstrap, total_sources)
+        else:
+            self.num_bootstrap = 1  # set num_bootstrap to 1
+            # weights are all 1; the array grows (stays all-ones) with every added source
+            self.bwt_lst_rlz = [np.zeros(0,dtype=np.int64)]
+
+        #--- create empty arrays to store results
+        self.bkgscal_lst_rlz = [[] for _ in range(self.num_bootstrap)]
+        self.rspwt_lst_rlz = [[] for _ in range(self.num_bootstrap)]
+        self.expo_lst_rlz = [[] for _ in range(self.num_bootstrap)]
+        self.rega_lst_rlz = [[] for _ in range(self.num_bootstrap)]
+        self.arffene_lst_rlz = [[] for _ in range(self.num_bootstrap)]
+        self.fene_lst_rlz = [[] for _ in range(self.num_bootstrap)]
+        self.pi_totcts_lst_rlz = [[] for _ in range(self.num_bootstrap)]
+        self.bkgpi_totcts_lst_rlz = [[] for _ in range(self.num_bootstrap)]
+        self.bkgpi_sft_lst_rlz = [[] for _ in range(self.num_bootstrap)]
+        self.pi_stk_rlz = [np.zeros_like(self.ENE_CE,dtype=np.float64) for _ in range(self.num_bootstrap)]
+        self.bkgpi_stk_rlz = [np.zeros_like(self.ENE_CE,dtype=np.float64) for _ in range(self.num_bootstrap)]
+        self.rspmat_stk_rlz = [np.zeros_like(self.PROB,dtype=np.float64) for _ in range(self.num_bootstrap)]
+        if self.do_shp_physical_normalization:
+            self.norm_rspmat_stk_rlz = [np.zeros_like(self.PROB,dtype=np.float64) for _ in range(self.num_bootstrap)]
+        else:
+            self.norm_rspmat_stk_rlz = None
+        self.pierr_stk_rlz = [None for _ in range(self.num_bootstrap)]
+        self.bkgpierr_stk_rlz = [None for _ in range(self.num_bootstrap)]
+        self.specresp_stk_rlz = [None for _ in range(self.num_bootstrap)]
+        self.prob_stk_rlz = [None for _ in range(self.num_bootstrap)]
+        self.rspnorm_rlz = [None for _ in range(self.num_bootstrap)]
+        self.shp_renorm_rlz = [1.0 for _ in range(self.num_bootstrap)]
+        self.expo_stk_rlz = [None for _ in range(self.num_bootstrap)]
+        self.rega_stk_rlz = [None for _ in range(self.num_bootstrap)]
+        self.srcid_lst_rlz = [None for _ in range(self.num_bootstrap)]
+
+        #--- output name
+        if self.bootstrap:
+            self.o_pi_fname_rlz = [f"{prefix}{idx:0{len(str(self.num_bootstrap))}d}_pi.fits" for idx in range(self.num_bootstrap)]
+            self.o_bkgpi_fname_rlz = [f"{prefix}{idx:0{len(str(self.num_bootstrap))}d}_bkgpi.fits" for idx in range(self.num_bootstrap)]
+            self.o_arf_fname_rlz = [f"{prefix}{idx:0{len(str(self.num_bootstrap))}d}_arf.fits" for idx in range(self.num_bootstrap)]
+            self.o_rmf_fname_rlz = [f"{prefix}{idx:0{len(str(self.num_bootstrap))}d}_rmf.fits" for idx in range(self.num_bootstrap)]
+            self.o_fene_fname_rlz = [f"{prefix}{idx:0{len(str(self.num_bootstrap))}d}_fene.fits" for idx in range(self.num_bootstrap)]
+        else:
+            self.o_pi_fname_rlz = [f"{prefix}pi.fits"]
+            self.o_bkgpi_fname_rlz = [f"{prefix}bkgpi.fits"]
+            self.o_arf_fname_rlz = [f"{prefix}arf.fits"]
+            self.o_rmf_fname_rlz = [f"{prefix}rmf.fits"]
+            self.o_fene_fname_rlz = [f"{prefix}fene.fits"]
+
+        self.Nsrc = 0
+
+        self.main_logger.info("#######################################################")
+        self.main_logger.info("############ Welcome to Xstack (streaming)! ###########")
+        self.main_logger.info("#######################################################")
+        self.main_logger.info(f"Version: {VERSION}")
+        self.main_logger.info(f"Last updated: {LASTUPDATE}")
+        self.main_logger.info("*************** Streaming input setup *****************")
+        self.main_logger.info(f"Common (sample) RMF: {self.sample_rmf}")
+        self.main_logger.info(f"RSP weighting method: {self.rspwt_method}")
+        if self.rspwt_method == "SHP":
+            self.main_logger.info(f"SHP absolute normalization: {self.shp_normalization}")
+            self.main_logger.info(f"RSP projection gamma: {self.rspproj_gamma}")
+            self.main_logger.info(f"Flux calculation range: {self.int_rng[0]} -- {self.int_rng[1]} keV")
+        self.main_logger.info(f"ARF Truncation energy: {self.ene_trc} keV")
+        self.main_logger.info(f"Source type: {'extended sources' if self.extended else 'point sources'}")
+        self.main_logger.info(f"Number of background groups: {self.Nbkggrp}")
+        self.main_logger.info(f"Bootstrap: {'TRUE' if self.bootstrap else 'FALSE'}")
+        if self.bootstrap:
+            self.main_logger.info(f"Number of realizations: {self.num_bootstrap}")
+            self.main_logger.info(f"Expected total number of sources: {total_sources}")
+        self.main_logger.info(f"Do_cache: {'TRUE' if self.do_cache else 'FALSE'}")
+        self.main_logger.info(f"Output directory: {self.outdir}")
+        self.main_logger.info(f"State file: {self.state_file if self.state_file is not None else 'None'}")
+        self.main_logger.info("*******************************************************")
+
+        #--- resume a disk-stored stacking state written by checkpoint()
+        if self.resume:
+            if self.state_file is None:
+                raise ValueError("`resume=True` requires `state_file`.")
+            if not os.path.exists(self.state_file):
+                self.main_logger.info(f"No state file {self.state_file} found; starting from an empty stack.")
+            else:
+                self._load_state(self.state_file)
+
+
+    #================================================================
+    ### disk-stored streaming state (checkpoint & resume)          ###
+    #================================================================
+    def has_source(self,pifile):
+        """
+        Whether a source with this PI file path has already been
+        accumulated into the stack (either in this session or restored
+        from a checkpointed state).
+
+        Parameters
+        ----------
+        pifile : str
+            Path of the source PI spectrum.
+
+        Returns
+        -------
+        bool
+        """
+        return os.path.abspath(pifile) in self._pifile_set
+
+
+    def checkpoint(self):
+        """
+        Write the full streaming state (accumulators, per-source meta-data
+        and input bookkeeping) to ``state_file``, so an interrupted run can
+        be resumed without re-shifting and re-accumulating already-stacked
+        sources. The file is written atomically (``<state_file>.tmp`` +
+        rename). This is a no-op if no ``state_file`` is configured.
+        """
+        if self.state_file is None:
+            return
+        tmp_fname = f"{self.state_file}.tmp"
+        hdu_lst = fits.HDUList([fits.PrimaryHDU()])
+
+        #--- stacking configuration, for validation on resume
+        head = hdu_lst[0].header
+        head["XSTACKV"] = (VERSION, "Xstack version that wrote this state")
+        head["RSPWTM"] = (self.rspwt_method, "response weighting method")
+        head["SHPNORM"] = (self.shp_normalization, "SHP absolute normalization")
+        head["GAMMA"] = (self.rspproj_gamma, "RSP projection gamma")
+        head["INTLO"] = (self.int_rng[0], "flux energy range low [keV]")
+        head["INTHI"] = (self.int_rng[1], "flux energy range high [keV]")
+        head["ENETRC"] = (-1.0 if self.ene_trc is None else self.ene_trc, "ARF truncation energy [keV]; -1 = none")
+        head["EXTENDED"] = (self.extended, "extended sources?")
+        head["NBKGGRP"] = (self.Nbkggrp, "number of background groups")
+        head["NUMBOOT"] = (self.num_bootstrap, "number of bootstrap realizations")
+        head["BOOTPORT"] = (self.bootstrap_portion, "bootstrap portion")
+        head["BOOTSTRAP"] = (self.bootstrap, "bootstrap mode?")
+        head["NHFILE"] = (self.nh_file if self.nh_file is not None else "None", "Galactic absorption profile file")
+        head["SAMPLERMF"] = (os.path.basename(self.sample_rmf), "common (sample) RMF")
+        head["RMFSHA"] = (_sha256_of_file(self.sample_rmf), "sha256 of the common RMF file")
+        head["NACC"] = (self.num_bootstrap, "number of ACC/STK/RSPMAT extensions")
+
+        def strcol(name, values, width=1024):
+            arr = np.array(["" if v is None else str(v) for v in values], dtype=f"U{width}")
+            return fits.Column(name=name, format=f"{width}A", array=arr)
+
+        #--- per-source input bookkeeping (order = stacking order)
+        cols = [
+            strcol("PIFILE", self.pifile_lst),
+            strcol("ARFFILE", self.arffile_lst),
+            strcol("RMFFILE", self.rmffile_lst),
+            strcol("BKGPFILE", self.bkgpifile_lst),
+            fits.Column(name="Z", format="D", array=np.asarray(self.z_lst, dtype=float)),
+            fits.Column(name="NH", format="D", array=np.asarray(self.nh_lst, dtype=float)),
+            fits.Column(name="SRCID", format="K", array=np.asarray(self.srcid_lst)),
+        ]
+        hdu_lst.append(fits.BinTableHDU.from_columns(cols, name="META"))
+
+        #--- energy grids and channel column, for validation on resume
+        grid = np.vstack([
+            self.ENE_LO, self.ENE_HI, self.IENE_LO, self.IENE_HI,
+            np.asarray(self.CHANNEL, dtype=float)[np.newaxis,:],
+        ])
+        hdu_lst.append(fits.ImageHDU(grid, name="GRID"))
+
+        Nchan = len(self.ENE_LO)
+        for k in range(self.num_bootstrap):
+            #--- stacked accumulators (pi, bkgpi) and per-source meta-data
+            stk = np.vstack([
+                np.asarray(self.pi_stk_rlz[k], dtype=float),
+                np.asarray(self.bkgpi_stk_rlz[k], dtype=float),
+            ])
+            hdu_lst.append(fits.ImageHDU(stk, name=f"STK{k}"))
+            bkgpi_sft = (
+                np.array(self.bkgpi_sft_lst_rlz[k], dtype=np.float32)
+                if len(self.bkgpi_sft_lst_rlz[k]) else np.zeros((0, Nchan), dtype=np.float32)
+            )
+            cols = [
+                fits.Column(name="BKGPISFT", format=f"{Nchan}E", array=bkgpi_sft),
+                fits.Column(name="BKGSCAL", format="D", array=np.asarray(self.bkgscal_lst_rlz[k], dtype=float)),
+                fits.Column(name="RSPWT", format="D", array=np.asarray(self.rspwt_lst_rlz[k], dtype=float)),
+                fits.Column(name="EXPO", format="D", array=np.asarray(self.expo_lst_rlz[k], dtype=float)),
+                fits.Column(name="REGA", format="D", array=np.asarray(self.rega_lst_rlz[k], dtype=float)),
+                fits.Column(name="ARFFENE", format="D", array=np.asarray(self.arffene_lst_rlz[k], dtype=float)),
+                fits.Column(name="FENE", format="D", array=np.asarray(self.fene_lst_rlz[k], dtype=float)),
+                fits.Column(name="PITOTCTS", format="D", array=np.asarray(self.pi_totcts_lst_rlz[k], dtype=float)),
+                fits.Column(name="BKGPITOT", format="D", array=np.asarray(self.bkgpi_totcts_lst_rlz[k], dtype=float)),
+            ]
+            hdu_lst.append(fits.BinTableHDU.from_columns(cols, name=f"ACC{k}"))
+            #--- stacked full response (and auxiliary SHP normalization response)
+            hdu_lst.append(fits.ImageHDU(np.asarray(self.rspmat_stk_rlz[k], dtype=np.float64), name=f"RSPMAT{k}"))
+            if self.do_shp_physical_normalization:
+                hdu_lst.append(fits.ImageHDU(np.asarray(self.norm_rspmat_stk_rlz[k], dtype=np.float64), name=f"NORMRSPMAT{k}"))
+
+        hdu_lst.writeto(tmp_fname, overwrite=True)
+        os.replace(tmp_fname, self.state_file)
+        self.main_logger.info(f"Streaming state checkpointed to {self.state_file} ({self.Nsrc} source(s) accumulated).")
+
+
+    def _load_state(self,fname):
+        """
+        Restore accumulators, per-source meta-data and input bookkeeping
+        from a state file written by ``checkpoint()``. The energy grids and
+        the stacking configuration must match the current runner.
+        """
+        with fits.open(fname, memmap=True) as hdu_lst:
+            head = hdu_lst[0].header
+            #--- validate the stacking configuration
+            checks = [
+                ("RSPWTM", self.rspwt_method, "response weighting method"),
+                ("SHPNORM", self.shp_normalization, "SHP normalization"),
+                ("GAMMA", self.rspproj_gamma, "RSP projection gamma"),
+                ("INTLO", self.int_rng[0], "flux energy range low"),
+                ("INTHI", self.int_rng[1], "flux energy range high"),
+                ("ENETRC", -1.0 if self.ene_trc is None else self.ene_trc, "ARF truncation energy"),
+                ("EXTENDED", self.extended, "extended-source flag"),
+                ("NUMBOOT", self.num_bootstrap, "number of bootstrap realizations"),
+                ("BOOTPORT", self.bootstrap_portion, "bootstrap portion"),
+                ("BOOTSTRAP", self.bootstrap, "bootstrap flag"),
+            ]
+            for key, value, name in checks:
+                stored = head[key]
+                if isinstance(value, float):
+                    match = np.isclose(float(stored), float(value), rtol=1e-12, atol=0)
+                else:
+                    match = stored == value
+                if not match:
+                    raise RuntimeError(
+                        f"State file {fname} was written with a different {name} "
+                        f"(stored: {stored!r}, current: {value!r}). "
+                        f"Delete it or pass --fresh to start a new stack."
+                    )
+
+            #--- validate the energy grids and the RMF identity
+            grid = hdu_lst["GRID"].data
+            stored_grids = [
+                np.asarray(grid[0]), np.asarray(grid[1]),
+                np.asarray(grid[2]), np.asarray(grid[3]),
+            ]
+            current_grids = [self.ENE_LO, self.ENE_HI, self.IENE_LO, self.IENE_HI]
+            for stored_arr, current_arr, gname in zip(stored_grids, current_grids, ("ENE_LO","ENE_HI","IENE_LO","IENE_HI")):
+                if len(stored_arr) != len(current_arr) or not np.allclose(stored_arr, current_arr, rtol=1e-6, atol=0):
+                    raise RuntimeError(
+                        f"State file {fname} energy grid ({gname}) does not match the "
+                        f"current sample RMF {self.sample_rmf}. Delete it or pass --fresh."
+                    )
+            if "RMFSHA" in head and head["RMFSHA"] != _sha256_of_file(self.sample_rmf):
+                raise RuntimeError(
+                    f"State file {fname} was written with a different common RMF "
+                    f"(sha256 mismatch against {self.sample_rmf}). "
+                    f"Delete it or pass --fresh to start a new stack."
+                )
+
+            #--- restore per-source bookkeeping
+            meta = hdu_lst["META"].data
+            def readstr(arr):
+                return [None if v.strip() == "" else str(v).strip() for v in arr]
+            self.pifile_lst = readstr(meta["PIFILE"])
+            self.arffile_lst = readstr(meta["ARFFILE"])
+            self.rmffile_lst = readstr(meta["RMFFILE"])
+            self.bkgpifile_lst = readstr(meta["BKGPFILE"])
+            self.z_lst = [float(v) for v in meta["Z"]]
+            self.nh_lst = [float(v) for v in meta["NH"]]
+            self.srcid_lst = [int(v) for v in meta["SRCID"]]
+            self.CHANNEL = np.asarray(grid[4])
+            self.Nsrc = len(self.pifile_lst)
+            self._pifile_set = {os.path.abspath(p) for p in self.pifile_lst}
+
+            #--- restore accumulators and per-realization meta-data
+            for k in range(self.num_bootstrap):
+                stk = np.asarray(hdu_lst[f"STK{k}"].data, dtype=np.float64)
+                self.pi_stk_rlz[k] = stk[0].copy()
+                self.bkgpi_stk_rlz[k] = stk[1].copy()
+                acc = hdu_lst[f"ACC{k}"].data
+                self.bkgpi_sft_lst_rlz[k] = [np.asarray(row, dtype=np.float32) for row in acc["BKGPISFT"]]
+                self.bkgscal_lst_rlz[k] = list(np.asarray(acc["BKGSCAL"], dtype=float))
+                self.rspwt_lst_rlz[k] = list(np.asarray(acc["RSPWT"], dtype=float))
+                self.expo_lst_rlz[k] = list(np.asarray(acc["EXPO"], dtype=float))
+                self.rega_lst_rlz[k] = list(np.asarray(acc["REGA"], dtype=float))
+                self.arffene_lst_rlz[k] = list(np.asarray(acc["ARFFENE"], dtype=float))
+                self.fene_lst_rlz[k] = list(np.asarray(acc["FENE"], dtype=float))
+                self.pi_totcts_lst_rlz[k] = list(np.asarray(acc["PITOTCTS"], dtype=float))
+                self.bkgpi_totcts_lst_rlz[k] = list(np.asarray(acc["BKGPITOT"], dtype=float))
+                self.rspmat_stk_rlz[k] = np.asarray(hdu_lst[f"RSPMAT{k}"].data, dtype=np.float64)
+                if self.do_shp_physical_normalization:
+                    self.norm_rspmat_stk_rlz[k] = np.asarray(hdu_lst[f"NORMRSPMAT{k}"].data, dtype=np.float64)
+
+            #--- sanity: bootstrap weights must cover all restored sources
+            if self.bootstrap:
+                for k in range(self.num_bootstrap):
+                    if len(self.bwt_lst_rlz[k]) < self.Nsrc:
+                        raise RuntimeError(
+                            f"State file {fname} holds {self.Nsrc} sources, but the bootstrap "
+                            f"weights only cover {len(self.bwt_lst_rlz[k])} (total_sources too small?)."
+                        )
+
+        self.main_logger.info(f"Resumed stacking state from {fname}: {self.Nsrc} source(s) already accumulated.")
+
+    def add_source_files(
+            self,pifile,arffile,z,
+            bkgpifile=None,nh=0.0,srcid=None,rmffile=None,
+        ):
+        """
+        Shift a single source to the rest frame and accumulate it into the
+        stacked PI, background PI and full response arrays (all bootstrap
+        realizations).
+
+        Parameters
+        ----------
+        pifile : str
+            Path of the source PI spectrum.
+        arffile : str
+            Path of the source ARF.
+        z : float
+            Redshift of the source.
+        bkgpifile : str, optional
+            Path of the background PI spectrum. Defaults to ``None`` (no
+            background).
+        nh : float, optional
+            Galactic absorption column density in units of 1 cm^-2.
+            Defaults to ``0.0``.
+        srcid : str or int, optional
+            Source identifier (recorded in the output ARF/RMF ``WEIGHT``
+            extension). Defaults to the 0-based insertion order.
+        rmffile : str, optional
+            RMF of this source. Defaults to ``None``, i.e., use the common
+            ``sample_rmf`` (typical for eROSITA, where all sources share
+            one RMF).
+
+        Returns
+        -------
+        result : tuple
+            The rest-frame shifted quantities of this source (the return
+            value of ``_shift_all_to_restframe()``), mainly useful for
+            debugging.
+        """
+        i = len(self.pifile_lst)
+        self.pifile_lst.append(pifile)
+        self.arffile_lst.append(arffile)
+        self.rmffile_lst.append(rmffile if rmffile is not None else self.sample_rmf)
+        self.z_lst.append(z)
+        self.bkgpifile_lst.append(bkgpifile)
+        self.nh_lst.append(nh)
+        self.srcid_lst.append(srcid if srcid is not None else i)
+        self._pifile_set.add(os.path.abspath(pifile))
+
+        #--- initialize the stacked channel grid from the first added PI
+        if self.CHANNEL is None:
+            chan,_,_ = read_pi(pi_fname=pifile)
+            if len(chan) != len(self.ENE_CE):
+                raise ValueError(
+                    f"PI channel grid ({len(chan)}) does not match the sample RMF "
+                    f"EBOUNDS grid ({len(self.ENE_CE)}): {pifile}"
+                )
+            self.CHANNEL = chan
+
+        result = self._shift_all_to_restframe(i)
+        for k in range(self.num_bootstrap):
+            if i >= len(self.bwt_lst_rlz[k]):
+                # non-bootstrap mode: weights are all 1, grow the array
+                self.bwt_lst_rlz[k] = np.ones(i+1,dtype=np.int64)
+            self._accumulate_result(k,i,result)
+        self.Nsrc = i + 1
+
+        return result
+
+
+    def finalize(self):
+        """
+        Finish the streaming stack: convert the per-source meta-data to
+        arrays, calculate PI/bkg uncertainties, renormalize the stacked
+        response, extract stacked ARF & RMF, and write all output files.
+
+        Returns
+        -------
+        tuple
+            Same return values as ``XstackRunner.run()``.
+        """
+        if self.Nsrc == 0:
+            raise RuntimeError("No sources were added; nothing to stack.")
+
+        if self.Nbkggrp > self.Nsrc:
+            self.main_logger.warning(
+                f"Warning! `Nbkggrp` ({self.Nbkggrp}) is larger than the number "
+                f"of stacked sources ({self.Nsrc}). `Nbkggrp` is now set to {self.Nsrc}."
+            )
+            self.Nbkggrp = self.Nsrc
+
+        self.main_logger.info("")
+        self.main_logger.info("***************** Finalizing stack ********************")
+        self.main_logger.info(f"Number of sources: {self.Nsrc}")
+        self.main_logger.info(f"Redshift range: {np.min(self.z_lst):.3f} -- {np.max(self.z_lst):.3f}")
+        self.main_logger.info(f"NH range: {np.min(self.nh_lst)} -- {np.max(self.nh_lst)}")
+        self.main_logger.info(f"NH file: {self.nh_file if self.nh_file is not None else 'None'}")
+        self.main_logger.info("*******************************************************")
+
+        for k in range(self.num_bootstrap):
+            #--- complete the all-ones weight array of the non-bootstrap mode
+            if len(self.bwt_lst_rlz[k]) < self.Nsrc:
+                self.bwt_lst_rlz[k] = np.ones(self.Nsrc,dtype=np.int64)
+            self.srcid_lst_rlz[k] = np.repeat(np.asarray(self.srcid_lst),self.bwt_lst_rlz[k])
+            self._stack_realization_lists_to_arrays(k)
+
+        return self._finalize_standard_mode()

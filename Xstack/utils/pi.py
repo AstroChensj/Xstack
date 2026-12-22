@@ -218,11 +218,11 @@ def calc_bkgpi_error(bkgpi_lst,bkgscal_lst,Nbkggrp=10):
     
     # Stacked bkg spectral counts calculated in the same way as stacked src spectral counts
     bkgpi_stk = np.sum(bkgpi_lst*bkgscal_lst[:,np.newaxis],axis=0)
-    
+
     # Stacked bkg spectral counts uncertainties estimation: grouping method
     bkggrpflg_lst, bkgscal_ave_lst = make_bkggrpflg(bkgscal_lst,Nbkggrp=Nbkggrp) # group bkg spectra with similar scaling ratios
     bkgpi_grp_lst = []
-    for i in range(Nbkggrp):
+    for i in range(len(bkgscal_ave_lst)):   # NOTE: len(bkgscal_ave_lst) = min(Nbkggrp, Nsrc)
         bkgpi_tmp = bkgpi_lst[bkggrpflg_lst==i]
         bkgpi_grp_lst.append(np.round(np.sum(bkgpi_tmp,axis=0)).astype(int))    # simply add without any scaling ratio
     bkgpi_grp_lst = np.array(bkgpi_grp_lst)

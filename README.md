@@ -332,3 +332,16 @@ archivePrefix = {arXiv},
       adsnote = {Provided by the SAO/NASA Astrophysics Data System}
 }
 ```
+
+## Streaming stacks
+
+`XstackRunner` can accumulate spectra sample-by-sample instead of holding all
+inputs in memory at once: `StreamingXstackRunner` wraps a standard runner,
+feeds it one source spectrum at a time (`accumulate_result`), and
+checkpoints/resumes its stacking state from a FITS file, so instrument
+drivers can stream through arbitrarily large surveys (e.g. sky-tile by
+sky-tile) with constant memory. See the class documentation in
+`Xstack/Xstack.py` and `tests/test_streaming_equivalence.py` for a
+worked equivalence check against the standard in-memory runner.
+Instrument-specific drivers (e.g. the eROSITA sky-tile pipeline) live in
+their own packages and use Xstack as a library.
