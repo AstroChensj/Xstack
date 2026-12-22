@@ -1286,12 +1286,15 @@ class StreamingXstackRunner(XstackRunner):
         self.bootstrap = bootstrap
         self.num_bootstrap = num_bootstrap
         self.bootstrap_portion = bootstrap_portion
+        self.total_sources = total_sources
         if self.bootstrap:
             if total_sources is None:
                 raise ValueError(
                     "StreamingXstackRunner requires `total_sources` when `bootstrap=True` "
                     "(the bootstrap weight realizations must be drawn before streaming)."
                 )
+            if not isinstance(total_sources, (int, np.integer)) or total_sources <= 0:
+                raise ValueError("total_sources must be a positive integer.")
             rng = np.random.default_rng(seed=self.num_bootstrap)
             self.bwt_lst_rlz = [
                 calc_bootstrap_weights(Nsrc=total_sources,bootstrap_portion=self.bootstrap_portion,rng=rng)
@@ -1424,6 +1427,8 @@ class StreamingXstackRunner(XstackRunner):
         head["ENETRC"] = (-1.0 if self.ene_trc is None else self.ene_trc, "ARF truncation energy [keV]; -1 = none")
         head["EXTENDED"] = (self.extended, "extended sources?")
         head["NBKGGRP"] = (self.Nbkggrp, "number of background groups")
+        if self.bootstrap:
+            head["NTOTAL"] = self.total_sources
         head["NUMBOOT"] = (self.num_bootstrap, "number of bootstrap realizations")
         head["BOOTPORT"] = (self.bootstrap_portion, "bootstrap portion")
         head["BOOTSTRAP"] = (self.bootstrap, "bootstrap mode?")
@@ -1510,6 +1515,11 @@ class StreamingXstackRunner(XstackRunner):
                 ("BOOTPORT", self.bootstrap_portion, "bootstrap portion"),
                 ("BOOTSTRAP", self.bootstrap, "bootstrap flag"),
             ]
+            if self.bootstrap:
+                if "NTOTAL" not in head:
+                    raise RuntimeError("Cannot verify total_sources in this older bootstrap checkpoint.")
+                checks.append(("NTOTAL", self.total_sources, "total_sources"))
+            checks.append(("NBKGGRP", self.Nbkggrp, "background group count"))
             for key, value, name in checks:
                 stored = head[key]
                 if isinstance(value, float):
@@ -1627,6 +1637,8 @@ class StreamingXstackRunner(XstackRunner):
             debugging.
         """
         i = len(self.pifile_lst)
+        if self.bootstrap and i >= self.total_sources:
+            raise ValueError("Adding another source would exceed total_sources.")
         self.pifile_lst.append(pifile)
         self.arffile_lst.append(arffile)
         self.rmffile_lst.append(rmffile if rmffile is not None else self.sample_rmf)
@@ -1634,21 +1646,29 @@ class StreamingXstackRunner(XstackRunner):
         self.bkgpifile_lst.append(bkgpifile)
         self.nh_lst.append(nh)
         self.srcid_lst.append(srcid if srcid is not None else i)
+        previous_channel = self.CHANNEL
+        try:
+            #--- initialize the stacked channel grid from the first added PI
+            if self.CHANNEL is None:
+                chan,_,_ = read_pi(pi_fname=pifile)
+                if len(chan) != len(self.ENE_CE):
+                    raise ValueError(
+                        f"PI channel grid ({len(chan)}) does not match the sample RMF "
+                        f"EBOUNDS grid ({len(self.ENE_CE)}): {pifile}"
+                    )
+                self.CHANNEL = chan
+
+            result = self._shift_all_to_restframe(i)
+        except Exception:
+            # A failed read/shift must leave the same bootstrap slot available.
+            self.CHANNEL = previous_channel
+            for items in (self.pifile_lst, self.arffile_lst, self.rmffile_lst,
+                          self.z_lst, self.bkgpifile_lst, self.nh_lst, self.srcid_lst):
+                items.pop()
+            raise
         self._pifile_set.add(os.path.abspath(pifile))
-
-        #--- initialize the stacked channel grid from the first added PI
-        if self.CHANNEL is None:
-            chan,_,_ = read_pi(pi_fname=pifile)
-            if len(chan) != len(self.ENE_CE):
-                raise ValueError(
-                    f"PI channel grid ({len(chan)}) does not match the sample RMF "
-                    f"EBOUNDS grid ({len(self.ENE_CE)}): {pifile}"
-                )
-            self.CHANNEL = chan
-
-        result = self._shift_all_to_restframe(i)
         for k in range(self.num_bootstrap):
-            if i >= len(self.bwt_lst_rlz[k]):
+            if not self.bootstrap:
                 # non-bootstrap mode: weights are all 1, grow the array
                 self.bwt_lst_rlz[k] = np.ones(i+1,dtype=np.int64)
             self._accumulate_result(k,i,result)
@@ -1671,12 +1691,15 @@ class StreamingXstackRunner(XstackRunner):
         if self.Nsrc == 0:
             raise RuntimeError("No sources were added; nothing to stack.")
 
+        if self.bootstrap and self.Nsrc != self.total_sources:
+            raise ValueError(f"Expected total_sources={self.total_sources}, received {self.Nsrc}.")
+
         if self.Nbkggrp > self.Nsrc:
             self.main_logger.warning(
                 f"Warning! `Nbkggrp` ({self.Nbkggrp}) is larger than the number "
-                f"of stacked sources ({self.Nsrc}). `Nbkggrp` is now set to {self.Nsrc}."
+                f"of stacked sources ({self.Nsrc}). `Nbkggrp` is now set to 1."
             )
-            self.Nbkggrp = self.Nsrc
+            self.Nbkggrp = 1
 
         self.main_logger.info("")
         self.main_logger.info("***************** Finalizing stack ********************")
@@ -1687,9 +1710,6 @@ class StreamingXstackRunner(XstackRunner):
         self.main_logger.info("*******************************************************")
 
         for k in range(self.num_bootstrap):
-            #--- complete the all-ones weight array of the non-bootstrap mode
-            if len(self.bwt_lst_rlz[k]) < self.Nsrc:
-                self.bwt_lst_rlz[k] = np.ones(self.Nsrc,dtype=np.int64)
             self.srcid_lst_rlz[k] = np.repeat(np.asarray(self.srcid_lst),self.bwt_lst_rlz[k])
             self._stack_realization_lists_to_arrays(k)
 

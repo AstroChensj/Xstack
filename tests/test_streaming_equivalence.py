@@ -412,3 +412,40 @@ def test_bootstrap_matches_explicit_draw(sample, tmp_path, method, norm, same):
         _standard(sample, prefix, draw, **opts).run()
         _compare_products(tmp_path / f"boot_{k}_", prefix, exact=False)
 
+@pytest.mark.parametrize("method,norm", [
+    ("SHP", "LEGACY"), ("SHP", "FLX"), ("SHP", "LMN"),
+    ("FLX", "LEGACY"), ("LMN", "LEGACY"),
+])
+def test_stream_draw_resume_and_limits(sample, tmp_path, method, norm):
+    opts = dict(bootstrap=True, num_bootstrap=2, Nbkggrp=10,
+                rspwt_method=method, shp_normalization=norm)
+    _standard(sample, tmp_path / "ref_", np.arange(NSRC), **opts).run()
+
+    def stream(total=NSRC, resume=False):
+        return StreamingXstackRunner(
+            sample_rmf=sample["rmf_fname"], total_sources=total, resume=resume,
+            state_file=str(tmp_path / "state.fits"), prefix=str(tmp_path / "stream_"),
+            run_cmd="test", **_stream_stack_args(**opts),
+        )
+
+    runner = stream()
+    with pytest.raises(FileNotFoundError):
+        runner.add_source_files("missing.pi", "missing.arf", 0.1)
+    assert not runner.has_source("missing.pi")
+    for i, (pi, bkg, arf) in enumerate(sample["src_files"]):
+        if i == 3:
+            with pytest.raises(ValueError, match="total_sources"):
+                runner.finalize()
+            runner.checkpoint()
+            with pytest.raises(RuntimeError, match="total_sources"):
+                stream(NSRC + 1, resume=True)
+            runner = stream(resume=True)
+        runner.add_source_files(pi, arf, sample["z_lst"][i], bkgpifile=bkg,
+                                nh=sample["nh_lst"][i], srcid=sample["srcids"][i])
+    with pytest.raises(ValueError, match="total_sources"):
+        runner.add_source_files("extra.pi", "extra.arf", 0.1)
+    assert not runner.has_source("extra.pi")
+    runner.finalize()
+    for k in range(2):
+        _compare_products(tmp_path / f"ref_{k}_", tmp_path / f"stream_{k}_")
+
